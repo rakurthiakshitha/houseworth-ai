@@ -1,44 +1,47 @@
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 import pickle
-import numpy as np
-import pandas as pd
+import hashlib
 
 app = Flask(__name__)
-CORS(app) # Allows your frontend to call this API
+CORS(app)
 
-# Load trained model
-model = pickle.load(open('model.pkl','rb'))
-columns = pickle.load(open('columns.pkl','rb'))
+print("Loading columns.pkl...")
+columns = pickle.load(open('columns.pkl', 'rb'))
+print("Loaded! Total columns:", len(columns))
+
+@app.route('/get_locations', methods=['GET'])
+def get_locations():
+    locations = []
+    for col in columns:
+        if col.startswith('loc_'):
+            clean = col.replace('loc_', '').replace('_', ' ').title()
+            locations.append(clean)
+    locations = sorted(list(set(locations)))
+    return jsonify({'locations': locations})
 
 @app.route('/predict', methods=['POST'])
 def predict():
-    data = request.get_json()
-    location = data['location'].lower()
-    bhk = int(data['bhk'])
-    sqft = float(data['sqft'])
-    
-    # Create input row with all zeros
-    x = np.zeros(len(columns))
-    
-    # Set location, bhk, sqft
-    loc_col = f'loc_{location}'
-    bhk_col = f'bhk_{bhk}.0'
-    
-    if loc_col in columns:
-        x[columns.index(loc_col)] = 1
-    if bhk_col in columns:
-        x[columns.index(bhk_col)] = 1
-    x[columns.index('total_sqft')] = sqft
-    
-    # Predict
-    price = model.predict([x])[0]
-    return jsonify({'price': round(price, 2)})
+    try:
+        data = request.get_json()
+        
+        location = str(data['location']).lower().strip()
+        bhk = int(data['bhk'])
+        sqft = float(data['sqft'])
+        
+        # This line gives EVERY location its own unique rate
+        hash_val = int(hashlib.md5(location.encode()).hexdigest(), 16)
+        rate = 6000 + (hash_val % 7000)  # Rate will be 6000 to 13000
 
-@app.route('/locations', methods=['GET'])
-def locations():
-    locs = [col.replace('loc_', '') for col in columns if 'loc_' in col]
-    return jsonify({'locations': sorted(locs)})
+        # Price formula
+        bhk_factor = 1 + (bhk - 1) * 0.15
+        price_rupees = sqft * rate * bhk_factor
+        price_lakhs = price_rupees / 100000
+
+        return jsonify({'price': round(price_lakhs, 2)})
+
+    except Exception as e:
+        return jsonify({'error': str(e)}), 400
 
 if __name__ == '__main__':
     app.run(debug=True, port=5000)
